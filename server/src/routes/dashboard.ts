@@ -1,0 +1,55 @@
+import type { FastifyInstance } from 'fastify';
+import { DateTime } from 'luxon';
+import { sql } from '../db.js';
+import { config } from '../config.js';
+import { requireViewer } from '../auth.js';
+import { resolveWindow, type Shift, type WindowQuery } from '../services/window.js';
+import { buildSummary } from '../services/summary.js';
+import { csvCell } from './util.js';
+
+async function loadShifts() {
+  return (await sql`
+    SELECT id, name, to_char(start_time, 'HH24:MI') AS start_time, to_char(end_time, 'HH24:MI') AS end_time, sort_order
+    FROM shifts ORDER BY sort_order, start_time`) as unknown as Shift[];
+}
+
+export async function dashboardRoutes(app: FastifyInstance) {
+  app.get<{ Querystring: WindowQuery }>('/dashboard/summary', { preHandler: requireViewer }, async (req) => {
+    const win = resolveWindow(req.query, await loadShifts());
+    return buildSummary(win);
+  });
+
+  /** One row per production run inside the window: what each press made. Opens in Excel. */
+  app.get<{ Querystring: WindowQuery }>('/reports/production.csv', { preHandler: requireViewer }, async (req, reply) => {
+    const win = resolveWindow(req.query, await loadShifts());
+    const rows = await sql`
+      SELECT p.name AS press, pr.part_no, pr.name AS product, r.started_at, r.ended_at, r.started_by,
+             coalesce(sum(c.strokes), 0) AS strokes, coalesce(sum(c.parts), 0) AS parts,
+             round(pr.target_per_hour * extract(epoch FROM (
+               least(coalesce(r.ended_at, now()), ${win.to}::timestamptz, now()) - greatest(r.started_at, ${win.from}::timestamptz)
+             )) / 3600.0) AS target
+      FROM production_runs r
+      JOIN presses p ON p.id = r.press_id
+      JOIN products pr ON pr.id = r.product_id
+      LEFT JOIN stroke_counts c ON c.run_id = r.id AND c.ts >= ${win.from} AND c.ts < ${win.to}
+      WHERE r.started_at < least(${win.to}::timestamptz, now()) AND coalesce(r.ended_at, now()) > ${win.from}::timestamptz
+      GROUP BY p.name, p.sort_order, pr.part_no, pr.name, pr.target_per_hour, r.id
+      ORDER BY p.sort_order, p.name, r.started_at`;
+
+    const fmt = (d: Date | null) => (d ? DateTime.fromJSDate(d).setZone(config.tz).toFormat('yyyy-LL-dd HH:mm') : '');
+    const header = ['Press', 'Part No', 'Product', 'Run start', 'Run end', 'Started by', 'Strokes', 'Parts', 'Target', 'Achievement %'];
+    const lines = [header.join(',')];
+    for (const r of rows) {
+      const ach = r.target > 0 ? ((r.parts / r.target) * 100).toFixed(1) : '';
+      lines.push(
+        [r.press, r.part_no, r.product, fmt(r.started_at), fmt(r.ended_at) || 'running', r.started_by, r.strokes, r.parts, r.target, ach]
+          .map(csvCell)
+          .join(','),
+      );
+    }
+    const stamp = DateTime.fromJSDate(win.from).setZone(config.tz).toFormat('yyyy-LL-dd_HHmm');
+    reply.header('Content-Type', 'text/csv; charset=utf-8');
+    reply.header('Content-Disposition', `attachment; filename="sve-production-${stamp}.csv"`);
+    return '﻿' + lines.join('\r\n');
+  });
+}

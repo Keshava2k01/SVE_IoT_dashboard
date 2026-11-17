@@ -1,0 +1,175 @@
+import { useEffect, useState } from 'react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { ArrowLeftRight, Cpu, X } from 'lucide-react';
+import { api } from '../lib/api';
+import type { PressSummary, Summary } from '../lib/types';
+import { ago, compact, dateTimeOf, duration, fmt, timeOf } from '../lib/format';
+import { StatusBadge, useCssColors } from './ui';
+
+type Detail = {
+  runs: { id: number; startedAt: string; endedAt: string | null; startedBy: string | null; partNo: string; productName: string; strokes: number; parts: number }[];
+  series: { t: string; strokes: number; parts: number }[];
+};
+
+/** Side panel for one press: 5-minute production chart and the runs (products) in the period. */
+export function PressDrawer({
+  press,
+  win,
+  onClose,
+  canChange,
+  onChangeover,
+}: {
+  press: PressSummary | null;
+  win: Summary['window'];
+  onClose: () => void;
+  canChange: boolean;
+  onChangeover: (p: PressSummary) => void;
+}) {
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [accent, grid, axis] = useCssColors(['--s1', '--grid', '--axis']);
+
+  useEffect(() => {
+    if (!press) return;
+    setDetail(null);
+    const load = () =>
+      api<Detail>(`/presses/${press.id}/detail?from=${encodeURIComponent(win.from)}&to=${encodeURIComponent(win.to)}`).then(setDetail).catch(() => {});
+    load();
+    const t = setInterval(load, 30_000);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', esc);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('keydown', esc);
+    };
+  }, [press?.id, win.from, win.to, press?.product?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!press) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onMouseDown={onClose}>
+      <aside
+        className="flex h-full w-full max-w-xl flex-col overflow-y-auto border-l border-line bg-page shadow-pop"
+        onMouseDown={(e) => e.stopPropagation()}
+        aria-label={`${press.name} details`}
+      >
+        <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-line bg-page/95 px-5 py-4 backdrop-blur">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-xl font-semibold">{press.name}</h2>
+              <StatusBadge status={press.status} />
+            </div>
+            <p className="text-sm text-muted">
+              {[press.line, press.tonnage ? `${press.tonnage} T` : null].filter(Boolean).join(' · ')} · {win.label}
+            </p>
+          </div>
+          <button className="btn-ghost h-9 w-9 px-0" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </header>
+
+        <div className="space-y-4 p-5">
+          <div className="card flex items-center justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <p className="text-xs text-muted">Now running</p>
+              <p className="truncate font-semibold">{press.product ? `${press.product.partNo} · ${press.product.name}` : 'No product selected'}</p>
+              {press.run && <p className="text-xs text-ink2">for {duration(press.run.startedAt)} (since {timeOf(press.run.startedAt)})</p>}
+            </div>
+            {canChange && (
+              <button className="btn-outline shrink-0" onClick={() => onChangeover(press)}>
+                <ArrowLeftRight size={15} /> Change
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            {[
+              ['Parts', fmt(press.parts)],
+              ['Strokes', fmt(press.strokes)],
+              ['Strokes/min', String(press.spm)],
+            ].map(([l, v]) => (
+              <div key={l} className="card p-3">
+                <p className="text-xs text-muted">{l}</p>
+                <p className="text-xl font-semibold">{v}</p>
+              </div>
+            ))}
+          </div>
+
+          <section className="card p-4">
+            <h3 className="text-sm font-semibold">Parts per 5 minutes</h3>
+            <div className="mt-3 h-48">
+              {detail && detail.series.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={detail.series} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+                    <CartesianGrid vertical={false} stroke={grid} />
+                    <XAxis dataKey="t" tickFormatter={timeOf} tick={{ fill: axis, fontSize: 11 }} axisLine={{ stroke: grid }} tickLine={false} minTickGap={24} />
+                    <YAxis tickFormatter={compact} tick={{ fill: axis, fontSize: 11 }} axisLine={false} tickLine={false} width={40} />
+                    <Tooltip
+                      cursor={{ fill: 'rgb(var(--ink) / 0.05)' }}
+                      content={({ active, payload }) =>
+                        active && payload?.length ? (
+                          <div className="rounded-lg border border-line bg-raised px-3 py-2 text-xs shadow-pop">
+                            <p className="font-semibold">{timeOf(payload[0].payload.t)}</p>
+                            <p className="text-ink2">
+                              {fmt(payload[0].payload.parts)} parts · {fmt(payload[0].payload.strokes)} strokes
+                            </p>
+                          </div>
+                        ) : null
+                      }
+                    />
+                    <Bar dataKey="parts" fill={accent} radius={[4, 4, 0, 0]} maxBarSize={24} isAnimationActive={false} />
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <p className="grid h-full place-items-center text-sm text-muted">{detail ? 'No strokes in this period.' : 'Loading…'}</p>
+              )}
+            </div>
+          </section>
+
+          <section className="card overflow-hidden">
+            <h3 className="px-4 pt-4 text-sm font-semibold">Runs in this period</h3>
+            <table className="mt-2 w-full">
+              <thead>
+                <tr className="border-y border-line">
+                  <th className="th">Part</th>
+                  <th className="th">Time</th>
+                  <th className="th text-right">Parts</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {detail?.runs.map((r) => (
+                  <tr key={r.id}>
+                    <td className="td">
+                      <p className="font-medium">{r.partNo}</p>
+                      <p className="text-xs text-muted">{r.productName}</p>
+                    </td>
+                    <td className="td text-xs text-ink2">
+                      {dateTimeOf(r.startedAt)} → {r.endedAt ? timeOf(r.endedAt) : 'now'}
+                      {r.startedBy && <span className="block text-muted">by {r.startedBy}</span>}
+                    </td>
+                    <td className="td text-right font-semibold num">{fmt(r.parts)}</td>
+                  </tr>
+                ))}
+                {detail && detail.runs.length === 0 && (
+                  <tr>
+                    <td colSpan={3} className="td py-6 text-center text-muted">No runs in this period.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </section>
+
+          {press.device && (
+            <section className="card flex items-center gap-3 p-4 text-sm">
+              <Cpu size={18} className="text-muted" />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">{press.device.name || press.device.id}</p>
+                <p className="text-xs text-muted">
+                  {press.device.id} · fw {press.device.fw ?? '?'} · WiFi {press.device.rssi ?? '?'} dBm · seen {ago(press.device.lastSeen)}
+                </p>
+              </div>
+            </section>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}

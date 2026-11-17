@@ -1,0 +1,143 @@
+# SVE Press Production Monitor
+
+Live stroke and part counts for every press at Sree Vaari Enterprises, on one page.
+
+An industrial ESP32 on each press counts the stroke pulse from the PLC and sends its running total to a server on the plant LAN. The server turns strokes into parts using the part currently running on that press (parts per stroke), and the dashboard shows every press live.
+
+```
+ESP32 (one per press) ──MQTT──▶ Mosquitto ──▶ Node server ──▶ TimescaleDB
+                                                  │
+                                         REST + WebSocket
+                                                  ▼
+                                    Dashboard (browser / shop-floor TV)
+```
+
+| Folder | What it is |
+|---|---|
+| `firmware/` | ESP32 firmware (PlatformIO, Arduino) |
+| `server/` | API, MQTT ingest, database migrations (Node.js + TypeScript) |
+| `web/` | Dashboard (React + Tailwind + Recharts) |
+| `deploy/` | `docker-compose.yml` for the whole stack |
+| `tools/simulator/` | Fake ESP32s for testing and demos without hardware |
+
+---
+
+## 1. Install the server (plant PC)
+
+You need a Windows or Linux PC that stays on, connected to the plant LAN, with [Docker](https://docs.docker.com/get-docker/) installed.
+
+```bash
+cd deploy
+cp .env.example .env        # then edit: passwords, JWT secret
+docker compose up -d --build
+```
+
+- Dashboard: `http://<server-ip>/`
+- First login: the `ADMIN_USER` / `ADMIN_PASSWORD` from `.env` (default `admin` / `admin123`). **Change it** in Settings → My account.
+- Give the PC a **fixed IP address** (DHCP reservation on the router). The ESP32s connect to it by IP.
+- Firewall: allow inbound TCP **80** (dashboard) and **1883** (MQTT from the ESP32s).
+
+## 2. Set up presses and parts
+
+Sign in as admin and open **Settings**:
+
+1. **Products**: part number, description, **parts per stroke** (cavities in the die) and **target per hour**.
+2. **Presses**: name (P-01 …), line, tonnage, display order.
+3. **Shifts**: defaults are A 06:00–14:00, B 14:00–22:00, C 22:00–06:00. The production day starts at the first shift.
+4. **Users**: *viewer* (dashboard only), *supervisor* (can do changeovers), *admin* (everything).
+
+## 3. Connect an ESP32 (adding a press)
+
+1. Flash the firmware (see section 5).
+2. Power it on. It opens a WiFi hotspot **`SVE-Setup-XXXXXX`** (password `sve12345`).
+3. Join that hotspot from a phone, and the setup page opens (or go to `192.168.4.1`). Choose the plant WiFi, enter its password and the **server IP**.
+4. Within seconds the device appears in **Settings → Devices** as *waiting for a press*. The dashboard also shows a banner. Pick its press.
+5. Not sure which box is which? Use **Identify**: the LED on that unit blinks fast for 10 s.
+
+To replace a faulty unit, assign the new device to the same press. The old one is unassigned automatically.
+
+## 4. Daily use: changeover
+
+When a press switches to a different part, a supervisor taps **Change** on the press card and picks the new part. Strokes from that moment count toward the new part; earlier production stays with the previous one. Each changeover is recorded with time and user, and shows in the press detail panel and the CSV report.
+
+Other dashboard features:
+- **Range**: current shift, today, yesterday, any shift, or a custom range.
+- **TV mode**: `http://<server-ip>/?kiosk=1` hides all controls, for a wall screen.
+- **Export CSV**: one row per production run (press, part, start, end, strokes, parts, target, achievement %). Opens in Excel.
+- Click a press card for its 5-minute chart and run history.
+
+Status meanings: **Running** = stroke in the last `IDLE_MINUTES` (default 3). **Idle** = device online but no strokes. **Offline** = device not heard from for 60 s (power cut, WiFi down).
+
+## 5. Firmware and wiring
+
+### Wiring
+
+Use an industrial ESP32 board with **opto-isolated 24 V digital inputs** (e.g. Norvi, KinCony or Olimex ESP32-PoE-ISO class boards). Never connect 24 V directly to an ESP32 pin.
+
+```
+PLC stroke output (24 V pulse, one per stroke) ──▶ isolated DI+ on ESP32 board
+PLC 0 V                                         ──▶ DI− / COM
+Isolated input's ESP32 side                     ──▶ GPIO set as PULSE_PIN in firmware/include/config.h
+```
+
+If the PLC has no spare output, a PNP proximity sensor on the crank/ram (24 V) works the same way. Ask the PLC programmer for an output that pulses **once per completed stroke** (e.g. top-dead-centre), not one that stays on while the press runs.
+
+### Configure and flash
+
+Edit `firmware/include/config.h` for your board: `PULSE_PIN`, `PULSE_ACTIVE_LOW`, `LED_PIN`, and `STROKE_LOCKOUT_MS` (debounce, default 40 ms; raise it if you see double counts).
+
+```bash
+cd firmware
+pio run -t upload          # needs PlatformIO (VS Code extension or `pip install platformio`)
+pio device monitor         # serial log at 115200
+```
+
+Hold the BOOT button for 5 s to clear the WiFi and server settings and reopen the setup hotspot. The stroke counter is kept.
+
+### How counting stays accurate
+
+- Pulses are counted by an interrupt with a lockout window (debounce).
+- The device keeps a **running total in flash** and sends that total every 5 s, not individual strokes. The server works out the difference between totals, so a lost message, a WiFi outage or a server restart loses nothing: the strokes arrive with the next total.
+- On a sudden power cut, at most `SAVE_EVERY_STROKES − 1` (default 9) strokes can be lost.
+- Strokes counted while WiFi was down are recorded at the time they reach the server. A long outage that crosses a shift change is credited to the shift in which the device reconnects.
+
+### MQTT contract
+
+| Topic | Payload | When |
+|---|---|---|
+| `sve/v1/dev/<id>/count` | `{"cum":123456,"seq":42,"ts":1731830000}` | every 5 s |
+| `sve/v1/dev/<id>/status` (retained) | `{"online":true,"fw":"1.0.0","ip":"…","rssi":-61,"uptime":3600}`; last will `{"online":false}` | on connect, every 30 s |
+| `sve/v1/dev/<id>/cmd` (to device) | `{"cmd":"identify"}`, `reset_counter`, `reboot`, `{"cmd":"ota","url":"http://…/firmware.bin"}` | from Settings |
+
+`<id>` is `SVE-` plus the last 3 bytes of the MAC address. Any device that speaks this contract (another microcontroller, a PLC with an MQTT client, a gateway) works with no server changes.
+
+## 6. Try it without hardware
+
+```bash
+cd deploy && docker compose up -d --build
+cd ../tools/simulator && npm install
+node simulate.mjs --count 10          # 10 fake presses (keep running)
+node seed.mjs                         # in a second terminal: demo parts + presses, assigns SIM devices
+```
+
+Open `http://localhost/`. Use `--count 50` for a load test and `--speed 5` for faster demo numbers.
+
+## 7. Development
+
+```bash
+cd deploy && docker compose up -d db mosquitto
+cd server && cp .env.example .env && npm install && npm run dev     # API on :4000
+cd web && npm install && npm run dev                                # http://localhost:5173
+cd server && npm test                                               # unit tests (counting + shift logic)
+```
+
+Do not run the dev server and the Docker `server` container at the same time: both would read the same MQTT messages and record strokes twice. Stop one with `docker compose stop server`.
+
+## 8. Operations
+
+- **Backup** (daily, e.g. Windows Task Scheduler):
+  `docker exec sve-iot-db-1 pg_dump -U sve sve_iot > backup-%date%.sql`
+- **Data volume**: raw stroke rows are compressed after 7 days. Charts and reports read a 1-minute summary table that TimescaleDB keeps up to date, so the dashboard stays fast as history grows.
+- **Updating**: `git pull` then `docker compose up -d --build`. Database migrations run automatically.
+- **MQTT security**: the broker accepts anonymous connections on the LAN by default. Firmware 1.0.0 connects without a username, so keep the broker on an isolated plant network/VLAN. Adding broker passwords (see `deploy/mosquitto.conf`, plus `MQTT_USERNAME` / `MQTT_PASSWORD` for the server) also needs credential fields added to the firmware's setup portal.
+- **Remote viewing** (owners off-site): use a VPN or Tailscale on the server PC rather than exposing ports to the internet.

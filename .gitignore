@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+.pio/
+.vscode/
+*.log
+.sim-state.json

@@ -1,0 +1,88 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Theme tokens (RGB triplets so Tailwind can apply opacity). Values follow the
+   validated chart palette: surfaces, inks, status colors. */
+:root {
+  color-scheme: light;
+  --page: 245 245 242;
+  --surface: 252 252 251;
+  --raised: 255 255 255;
+  --ink: 11 11 11;
+  --ink2: 82 81 78;
+  --muted: 120 118 112;
+  --line: 225 224 217;
+  --accent: 42 120 214;
+  --accent-soft: 205 226 251;
+  --good: 12 163 12;
+  --warn: 250 178 25;
+  --bad: 208 59 59;
+
+  /* chart series (categorical, fixed order) */
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
+  --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
+  --s-other: #b4b2a9;
+  --grid: #e1e0d9;
+  --axis: #898781;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --page: 13 13 13;
+    --surface: 26 26 25;
+    --raised: 34 34 33;
+    --ink: 240 239 236;
+    --ink2: 195 194 183;
+    --muted: 137 135 129;
+    --line: 44 44 42;
+    --accent: 57 135 229;
+    --accent-soft: 16 66 129;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --s8: #e66767;
+    --s-other: #5f5e59;
+    --grid: #2c2c2a;
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --page: 13 13 13;
+  --surface: 26 26 25;
+  --raised: 34 34 33;
+  --ink: 240 239 236;
+  --ink2: 195 194 183;
+  --muted: 137 135 129;
+  --line: 44 44 42;
+  --accent: 57 135 229;
+  --accent-soft: 16 66 129;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+  --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --s8: #e66767;
+  --s-other: #5f5e59;
+  --grid: #2c2c2a;
+}
+
+html, body, #root { min-height: 100%; }
+body {
+  @apply bg-page text-ink font-sans antialiased;
+}
+
+@layer components {
+  .card { @apply bg-surface border border-line rounded-xl shadow-card; }
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 h-9 text-sm font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50; }
+  .btn-primary { @apply btn bg-accent text-white hover:bg-accent/90; }
+  .btn-ghost { @apply btn text-ink2 hover:bg-ink/5 hover:text-ink; }
+  .btn-outline { @apply btn border border-line bg-raised text-ink hover:bg-ink/5; }
+  .btn-danger { @apply btn text-bad hover:bg-bad/10; }
+  .input { @apply h-9 w-full rounded-lg border border-line bg-raised px-3 text-sm text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent; }
+  .label { @apply block text-xs font-medium text-ink2 mb-1; }
+  .th { @apply px-3 py-2 text-left text-xs font-medium text-muted whitespace-nowrap; }
+  .td { @apply px-3 py-2.5 text-sm whitespace-nowrap; }
+  .num { font-variant-numeric: tabular-nums; }
+}
+
+@keyframes pulse-dot { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+.pulse-dot { animation: pulse-dot 1.6s ease-in-out infinite; }
+@keyframes flash { from { background-color: rgb(var(--accent) / 0.12) } to { background-color: transparent } }
+.flash { animation: flash 900ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .pulse-dot, .flash { animation: none; } }

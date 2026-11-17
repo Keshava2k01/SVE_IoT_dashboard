@@ -1,0 +1,14 @@
+{
+  "name": "sve-press-simulator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pretends to be N ESP32 press counters, publishing to MQTT exactly like the firmware.",
+  "scripts": {
+    "start": "node simulate.mjs",
+    "seed": "node seed.mjs"
+  },
+  "dependencies": {
+    "mqtt": "5.10.3"
+  }
+}
