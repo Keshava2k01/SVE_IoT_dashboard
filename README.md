@@ -133,7 +133,24 @@ cd server && npm test                                               # unit tests
 
 Do not run the dev server and the Docker `server` container at the same time: both would read the same MQTT messages and record strokes twice. Stop one with `docker compose stop server`.
 
-## 8. Operations
+## 8. Environment settings
+
+There are two env files for two ways of running the server. Only one is used at a time.
+
+| File | Used by | When |
+|---|---|---|
+| `deploy/.env` | `docker compose` | **Production** on the plant PC |
+| `server/.env` | `npm run dev` | Development on a laptop |
+
+Copy each from its `.env.example`. Both are git-ignored, so passwords never get committed. If a variable is set in the shell as well as in a file, the shell value wins.
+
+Gotchas:
+- **`POSTGRES_PASSWORD` is only applied when the database is first created.** Changing it later in `.env` breaks the server's connection. To change it: `docker exec -it sve-iot-db-1 psql -U sve -d sve_iot -c "ALTER USER sve PASSWORD 'new'"`, then update `.env` and run `docker compose up -d`.
+- **`ADMIN_USER` / `ADMIN_PASSWORD` only create the first admin** when there are no users yet. After that, change passwords in Settings.
+- **Changing `JWT_SECRET` signs everyone out.**
+- After editing `deploy/.env`, run `docker compose up -d` (no rebuild needed) to apply it.
+
+## 9. Operations
 
 - **Backup** (daily, e.g. Windows Task Scheduler):
   `docker exec sve-iot-db-1 pg_dump -U sve sve_iot > backup-%date%.sql`

@@ -1,3 +1,10 @@
+// Development: read server/.env if present. Real environment variables (e.g. from Docker) take precedence.
+try {
+  process.loadEnvFile();
+} catch {
+  /* no .env file: use the environment as-is */
+}
+
 function num(v: string | undefined, def: number) {
   const n = Number(v);
   return Number.isFinite(n) && v !== undefined && v !== '' ? n : def;
