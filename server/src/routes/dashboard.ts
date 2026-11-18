@@ -27,22 +27,28 @@ export async function dashboardRoutes(app: FastifyInstance) {
              coalesce(sum(c.strokes), 0) AS strokes, coalesce(sum(c.parts), 0) AS parts,
              round(pr.target_per_hour * extract(epoch FROM (
                least(coalesce(r.ended_at, now()), ${win.to}::timestamptz, now()) - greatest(r.started_at, ${win.from}::timestamptz)
-             )) / 3600.0) AS target
+             )) / 3600.0) AS target,
+             round(coalesce(o.max_spm, pr.max_spm) * pr.parts_per_stroke * 60 * extract(epoch FROM (
+               least(coalesce(r.ended_at, now()), ${win.to}::timestamptz, now()) - greatest(r.started_at, ${win.from}::timestamptz)
+             )) / 3600.0) AS max_parts
       FROM production_runs r
       JOIN presses p ON p.id = r.press_id
       JOIN products pr ON pr.id = r.product_id
+      LEFT JOIN press_product_rates o ON o.press_id = r.press_id AND o.product_id = r.product_id
       LEFT JOIN stroke_counts c ON c.run_id = r.id AND c.ts >= ${win.from} AND c.ts < ${win.to}
       WHERE r.started_at < least(${win.to}::timestamptz, now()) AND coalesce(r.ended_at, now()) > ${win.from}::timestamptz
-      GROUP BY p.name, p.sort_order, pr.part_no, pr.name, pr.target_per_hour, r.id
+      GROUP BY p.name, p.sort_order, pr.part_no, pr.name, pr.target_per_hour, pr.max_spm, pr.parts_per_stroke, o.max_spm, r.id
       ORDER BY p.sort_order, p.name, r.started_at`;
 
     const fmt = (d: Date | null) => (d ? DateTime.fromJSDate(d).setZone(config.tz).toFormat('yyyy-LL-dd HH:mm') : '');
-    const header = ['Press', 'Part No', 'Product', 'Run start', 'Run end', 'Started by', 'Strokes', 'Parts', 'Target', 'Achievement %'];
+    // Run OEE covers only the run's own time; the dashboard's press OEE also counts time with no part selected.
+    const header = ['Press', 'Part No', 'Product', 'Run start', 'Run end', 'Started by', 'Strokes', 'Parts', 'Target', 'Achievement %', 'Max parts', 'Run OEE %'];
     const lines = [header.join(',')];
     for (const r of rows) {
       const ach = r.target > 0 ? ((r.parts / r.target) * 100).toFixed(1) : '';
+      const oee = r.max_parts > 0 ? ((r.parts / r.max_parts) * 100).toFixed(1) : '';
       lines.push(
-        [r.press, r.part_no, r.product, fmt(r.started_at), fmt(r.ended_at) || 'running', r.started_by, r.strokes, r.parts, r.target, ach]
+        [r.press, r.part_no, r.product, fmt(r.started_at), fmt(r.ended_at) || 'running', r.started_by, r.strokes, r.parts, r.target, ach, r.max_parts ?? '', oee]
           .map(csvCell)
           .join(','),
       );

@@ -66,6 +66,19 @@ Other dashboard features:
 - **Export CSV**: one row per production run (press, part, start, end, strokes, parts, target, achievement %). Opens in Excel.
 - Click a press card for its 5-minute chart and run history.
 
+### OEE
+
+**OEE = actual parts ÷ max possible parts × 100**, shown for every press and for the whole plant, updating live.
+
+- **Max possible parts** = max strokes/min × parts per stroke × 60 × **all elapsed time** in the selected period. Stops, idle time, offline time and time with no part selected all lower OEE.
+- **Max strokes/min** is set per product (Settings → Products: the die's best speed). If a part runs at a different max speed on a particular press, add a **Speed override** for that press + part (Settings → Speed overrides). Only the exceptions need an override.
+- Time with no part selected counts at the speed of the last part that ran on that press. Time before a press's first-ever run is not counted.
+- A press running a part that has no max speed shows OEE as "–" and is left out of plant OEE until the speed is set (the OEE tile says how many presses are included).
+- Plant OEE = total parts ÷ total max possible parts across the included presses, so busy, fast presses weigh more.
+- Changing a max speed or override recalculates OEE for past periods too: useful for correcting a wrong value, but past reports will change.
+- The CSV report adds **Max parts** and **Run OEE %** per run. Run OEE covers only that run's own time, so it reads higher than the press OEE on the dashboard, which also counts time with no part selected.
+- Rule of thumb: 85%+ is world class; under 60% (shown in amber) needs attention.
+
 Status meanings: **Running** = stroke in the last `IDLE_MINUTES` (default 3). **Idle** = device online but no strokes. **Offline** = device not heard from for 60 s (power cut, WiFi down).
 
 ## 5. Firmware and wiring

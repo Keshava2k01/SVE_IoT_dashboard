@@ -124,19 +124,21 @@ export async function plantRoutes(app: FastifyInstance) {
     customer: z.string().trim().max(120).nullish(),
     partsPerStroke: z.coerce.number().int().min(1).max(1000),
     targetPerHour: z.coerce.number().int().min(0).max(1_000_000),
+    /** Max die speed (strokes/min) for OEE. Optional, but OEE is blank for presses running a part without it. */
+    maxSpm: z.coerce.number().positive().max(2000).nullish(),
     active: z.boolean().default(true),
   });
 
   app.get('/products', { preHandler: requireViewer }, async () =>
     sql`SELECT id, part_no AS "partNo", name, customer, parts_per_stroke AS "partsPerStroke",
-               target_per_hour AS "targetPerHour", active
+               target_per_hour AS "targetPerHour", max_spm AS "maxSpm", active
         FROM products ORDER BY active DESC, part_no`,
   );
 
   app.post('/products', { preHandler: requireRole('admin') }, async (req) => {
     const b = parse(productBody, req.body);
-    const [p] = await sql`INSERT INTO products (part_no, name, customer, parts_per_stroke, target_per_hour, active)
-      VALUES (${b.partNo}, ${b.name}, ${b.customer ?? null}, ${b.partsPerStroke}, ${b.targetPerHour}, ${b.active})
+    const [p] = await sql`INSERT INTO products (part_no, name, customer, parts_per_stroke, target_per_hour, max_spm, active)
+      VALUES (${b.partNo}, ${b.name}, ${b.customer ?? null}, ${b.partsPerStroke}, ${b.targetPerHour}, ${b.maxSpm ?? null}, ${b.active})
       RETURNING id`;
     emitConfig('product');
     return p;
@@ -145,7 +147,8 @@ export async function plantRoutes(app: FastifyInstance) {
   app.put<{ Params: { id: string } }>('/products/:id', { preHandler: requireRole('admin') }, async (req) => {
     const b = parse(productBody, req.body);
     await sql`UPDATE products SET part_no = ${b.partNo}, name = ${b.name}, customer = ${b.customer ?? null},
-      parts_per_stroke = ${b.partsPerStroke}, target_per_hour = ${b.targetPerHour}, active = ${b.active}
+      parts_per_stroke = ${b.partsPerStroke}, target_per_hour = ${b.targetPerHour}, max_spm = ${b.maxSpm ?? null},
+      active = ${b.active}
       WHERE id = ${idParam(req.params.id)}`;
     emitConfig('product');
     return { ok: true };
@@ -157,6 +160,44 @@ export async function plantRoutes(app: FastifyInstance) {
     if (n > 0) throw new HttpError(409, 'This product has production history. Archive it instead.');
     await sql`DELETE FROM products WHERE id = ${id}`;
     emitConfig('product');
+    return { ok: true };
+  });
+
+  // ---------------- press-specific max speeds (OEE overrides) ----------------
+  const rateBody = z.object({
+    pressId: z.coerce.number().int().positive(),
+    productId: z.coerce.number().int().positive(),
+    maxSpm: z.coerce.number().positive().max(2000),
+  });
+
+  app.get('/rates', { preHandler: requireViewer }, async () =>
+    sql`SELECT o.id, o.press_id AS "pressId", p.name AS "pressName", o.product_id AS "productId",
+               pr.part_no AS "partNo", pr.name AS "productName", o.max_spm AS "maxSpm", pr.max_spm AS "productMaxSpm"
+        FROM press_product_rates o
+        JOIN presses p ON p.id = o.press_id
+        JOIN products pr ON pr.id = o.product_id
+        ORDER BY p.sort_order, p.name, pr.part_no`,
+  );
+
+  app.post('/rates', { preHandler: requireRole('admin') }, async (req) => {
+    const b = parse(rateBody, req.body);
+    const [r] = await sql`INSERT INTO press_product_rates (press_id, product_id, max_spm)
+      VALUES (${b.pressId}, ${b.productId}, ${b.maxSpm}) RETURNING id`;
+    emitConfig('rate');
+    return r;
+  });
+
+  app.put<{ Params: { id: string } }>('/rates/:id', { preHandler: requireRole('admin') }, async (req) => {
+    const b = parse(rateBody, req.body);
+    await sql`UPDATE press_product_rates SET press_id = ${b.pressId}, product_id = ${b.productId}, max_spm = ${b.maxSpm}
+      WHERE id = ${idParam(req.params.id)}`;
+    emitConfig('rate');
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/rates/:id', { preHandler: requireRole('admin') }, async (req) => {
+    await sql`DELETE FROM press_product_rates WHERE id = ${idParam(req.params.id)}`;
+    emitConfig('rate');
     return { ok: true };
   });
 

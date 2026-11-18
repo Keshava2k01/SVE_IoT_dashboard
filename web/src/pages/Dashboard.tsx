@@ -14,6 +14,7 @@ import { ProductTable } from '../components/ProductTable';
 import { ChangeoverDialog } from '../components/ChangeoverDialog';
 import { PressDrawer } from '../components/PressDrawer';
 import { Empty, useCssColors } from '../components/ui';
+import { plantOee, pressOee } from '../lib/oee';
 
 const RANGE_KEY = 'sve-range';
 const STATUS_FILTERS: { key: PressStatus | 'all'; label: string }[] = [
@@ -80,6 +81,13 @@ export default function Dashboard() {
   const { can, setLoginOpen, user, ready, publicDashboard } = useAuth();
   const [range, setRange] = useState<RangeParam>(loadRange);
   const [s, setS] = useState<Summary | null>(null);
+  // Client time of the last summary load + a 5 s clock: OEE's max keeps growing between refreshes.
+  const [loadedAt, setLoadedAt] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 5000);
+    return () => clearInterval(t);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [changeover, setChangeover] = useState<PressSummary | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
@@ -97,6 +105,8 @@ export default function Dashboard() {
       const data = await api<Summary>(`/dashboard/summary?${rangeQuery(range)}`);
       if (id === reqId.current) {
         setS(data);
+        setLoadedAt(Date.now());
+        setNowMs(Date.now());
         setError(null);
       }
     } catch (e: any) {
@@ -139,6 +149,11 @@ export default function Dashboard() {
   }, [s?.presses, q, line, statusF]);
 
   const openPress = s?.presses.find((p) => p.id === openId) ?? null;
+  const elapsed = Math.max(0, nowMs - loadedAt);
+  const oeeByPress = useMemo(
+    () => new Map((s?.presses ?? []).map((p) => [p.id, pressOee(p, !!s?.window.live, elapsed)])),
+    [s, elapsed],
+  );
   const canChange = can('supervisor');
   const onOpen = useCallback((p: PressSummary) => setOpenId(p.id), []);
   const onChangeover = useCallback((p: PressSummary) => setChangeover(p), []);
@@ -179,7 +194,7 @@ export default function Dashboard() {
           <LoadingSkeleton />
         ) : (
           <>
-            <KpiStrip s={s} />
+            <KpiStrip s={s} oee={plantOee(s, elapsed)} />
 
             <section aria-labelledby="presses-title" className="space-y-3">
               <div className="flex flex-wrap items-center gap-3">
@@ -216,7 +231,7 @@ export default function Dashboard() {
               ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5">
                   {visible.map((p) => (
-                    <PressCard key={p.id} p={p} live={s.window.live} canChange={canChange && !kiosk} colors={colors} onOpen={onOpen} onChangeover={onChangeover} />
+                    <PressCard key={p.id} p={p} oee={oeeByPress.get(p.id) ?? null} live={s.window.live} canChange={canChange && !kiosk} colors={colors} onOpen={onOpen} onChangeover={onChangeover} />
                   ))}
                 </div>
               )}
@@ -228,14 +243,15 @@ export default function Dashboard() {
             </div>
 
             <p className="pb-4 text-center text-xs text-muted">
-              Idle = no stroke for {s.idleMinutes} min · Parts = strokes × parts per stroke of the running part · Target counts only while a part is running
+              Idle = no stroke for {s.idleMinutes} min · Parts = strokes × parts per stroke of the running part · Target counts only while a part is running ·
+              OEE = parts ÷ (max strokes/min × parts per stroke × all elapsed time) × 100
             </p>
           </>
         )}
       </main>
 
       {s && (
-        <PressDrawer press={openPress} win={s.window} onClose={() => setOpenId(null)} canChange={canChange} onChangeover={onChangeover} />
+        <PressDrawer press={openPress} oee={openPress ? oeeByPress.get(openPress.id) ?? null : null} win={s.window} onClose={() => setOpenId(null)} canChange={canChange} onChangeover={onChangeover} />
       )}
       <ChangeoverDialog press={changeover} onClose={() => setChangeover(null)} onDone={load} />
     </>

@@ -47,7 +47,7 @@ const existingProducts = await call('GET', '/products');
 const productIds = [];
 for (const [partNo, name, pps, tph] of productDefs) {
   const found = existingProducts.find((p) => p.partNo === partNo);
-  const id = found ? found.id : (await call('POST', '/products', { partNo, name, partsPerStroke: pps, targetPerHour: tph })).id;
+  const id = found ? found.id : (await call('POST', '/products', { partNo, name, partsPerStroke: pps, targetPerHour: tph, maxSpm: 50 })).id;
   productIds.push(id);
 }
 

@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import type { PressSummary, Summary } from '../lib/types';
 import { ago, compact, dateTimeOf, duration, fmt, timeOf } from '../lib/format';
 import { StatusBadge, useCssColors } from './ui';
+import { OVER_MAX_HINT, oeeHint } from '../lib/oee';
 
 type Detail = {
   runs: { id: number; startedAt: string; endedAt: string | null; startedBy: string | null; partNo: string; productName: string; strokes: number; parts: number }[];
@@ -14,12 +15,14 @@ type Detail = {
 /** Side panel for one press: 5-minute production chart and the runs (products) in the period. */
 export function PressDrawer({
   press,
+  oee,
   win,
   onClose,
   canChange,
   onChangeover,
 }: {
   press: PressSummary | null;
+  oee: number | null;
   win: Summary['window'];
   onClose: () => void;
   canChange: boolean;
@@ -80,11 +83,12 @@ export function PressDrawer({
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
               ['Parts', fmt(press.parts)],
               ['Strokes', fmt(press.strokes)],
               ['Strokes/min', String(press.spm)],
+              ['OEE', oee === null ? '–' : `${oee.toFixed(1)}%`],
             ].map(([l, v]) => (
               <div key={l} className="card p-3">
                 <p className="text-xs text-muted">{l}</p>
@@ -92,6 +96,13 @@ export function PressDrawer({
               </div>
             ))}
           </div>
+          <p className="-mt-2 text-xs text-muted">
+            {oee === null
+              ? oeeHint(press)
+              : oee > 100
+                ? OVER_MAX_HINT
+                : `Max speed ${press.product?.maxSpm ?? '–'} strokes/min for ${press.product?.partNo ?? 'the last part'}. OEE counts all elapsed time, including stops.`}
+          </p>
 
           <section className="card p-4">
             <h3 className="text-sm font-semibold">Parts per 5 minutes</h3>

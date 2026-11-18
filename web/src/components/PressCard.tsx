@@ -1,11 +1,14 @@
 import { memo } from 'react';
-import { ArrowLeftRight } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight } from 'lucide-react';
 import type { PressSummary } from '../lib/types';
 import { ago, fmt, fmt1, pct, timeOf } from '../lib/format';
 import { Meter, Sparkline, StatusBadge } from './ui';
+import { OEE_LOW, OVER_MAX_HINT, oeeHint } from '../lib/oee';
 
 type Props = {
   p: PressSummary;
+  /** Live OEE % (null when it can't be calculated). */
+  oee: number | null;
   live: boolean;
   canChange: boolean;
   colors: { accent: string; surface: string; muted: string };
@@ -13,7 +16,7 @@ type Props = {
   onChangeover: (p: PressSummary) => void;
 };
 
-export const PressCard = memo(function PressCard({ p, live, canChange, colors, onOpen, onChangeover }: Props) {
+export const PressCard = memo(function PressCard({ p, oee, live, canChange, colors, onOpen, onChangeover }: Props) {
   const achievement = pct(p.parts, p.target);
   const behind = live && achievement !== null && achievement < 85;
   const quiet = p.status !== 'running';
@@ -70,7 +73,7 @@ export const PressCard = memo(function PressCard({ p, live, canChange, colors, o
         <Meter value={achievement} behind={behind} thin />
       </div>
 
-      <dl className="mt-4 grid grid-cols-3 gap-2 text-xs">
+      <dl className="mt-4 grid grid-cols-4 gap-2 text-xs">
         <div>
           <dt className="text-muted">Strokes/min</dt>
           <dd className="mt-0.5 text-sm font-semibold num">{fmt1(p.spm)}</dd>
@@ -78,6 +81,17 @@ export const PressCard = memo(function PressCard({ p, live, canChange, colors, o
         <div>
           <dt className="text-muted">Strokes</dt>
           <dd className="mt-0.5 text-sm font-semibold num">{fmt(p.strokes)}</dd>
+        </div>
+        <div title={oee === null ? oeeHint(p) : oee > 100 ? OVER_MAX_HINT : 'Parts ÷ max possible at full speed × 100'}>
+          <dt className="text-muted">OEE</dt>
+          <dd
+            className={`mt-0.5 flex items-center gap-1 text-sm font-semibold num ${
+              oee !== null && (oee < OEE_LOW || oee > 100) ? 'text-[#9a6a00] dark:text-warn' : ''
+            }`}
+          >
+            {oee === null ? '–' : `${fmt1(oee)}%`}
+            {oee !== null && oee > 100 && <AlertTriangle size={13} aria-label={OVER_MAX_HINT} />}
+          </dd>
         </div>
         <div>
           <dt className="text-muted">{quiet ? 'Last stroke' : 'Run since'}</dt>

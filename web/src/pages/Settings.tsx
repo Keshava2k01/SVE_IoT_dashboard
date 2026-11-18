@@ -3,6 +3,7 @@ import { Navigate, useSearchParams } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { CrudSection } from '../components/Crud';
 import { DevicesSection } from '../components/DevicesSection';
+import { RatesSection } from '../components/RatesSection';
 import { ErrorText } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
@@ -13,6 +14,7 @@ const TABS = [
   { key: 'devices', label: 'Devices' },
   { key: 'presses', label: 'Presses' },
   { key: 'products', label: 'Products' },
+  { key: 'speeds', label: 'Speed overrides' },
   { key: 'shifts', label: 'Shifts' },
   { key: 'users', label: 'Users' },
   { key: 'account', label: 'My account' },
@@ -69,7 +71,7 @@ export default function Settings() {
           {tab === 'products' && (
             <CrudSection<Product>
               title="Products"
-              description="Parts made on the presses. Parts per stroke turns strokes into parts (e.g. a 4-cavity die = 4). Target per hour drives the achievement %. Products with history can only be archived (untick Active)."
+              description="Parts made on the presses. Parts per stroke turns strokes into parts (e.g. a 4-cavity die = 4). Target per hour drives the achievement %. Max strokes/min is the die's best speed and drives OEE. Products with history can only be archived (untick Active)."
               endpoint="/products"
               empty="No products yet."
               deleteLabel="Delete"
@@ -80,6 +82,7 @@ export default function Settings() {
                 { label: 'Customer', render: (r) => r.customer ?? '–' },
                 { label: 'Parts/stroke', render: (r) => r.partsPerStroke, right: true },
                 { label: 'Target/hour', render: (r) => fmt(r.targetPerHour), right: true },
+                { label: 'Max SPM', render: (r) => r.maxSpm ?? <span className="text-bad">not set</span>, right: true },
                 { label: 'Status', render: (r) => (r.active ? 'Active' : <span className="text-muted">Archived</span>) },
               ]}
               fields={[
@@ -88,10 +91,17 @@ export default function Settings() {
                 { key: 'customer', label: 'Customer' },
                 { key: 'partsPerStroke', label: 'Parts per stroke', type: 'number', required: true, hint: 'Number of parts each press stroke makes' },
                 { key: 'targetPerHour', label: 'Target parts per hour', type: 'number', required: true },
+                {
+                  key: 'maxSpm',
+                  label: 'Max strokes per minute (for OEE)',
+                  type: 'number',
+                  hint: 'Fastest this die can run. Max parts/hour = this × parts per stroke × 60. Press-specific speeds go in Speed overrides.',
+                },
                 { key: 'active', label: 'Active (can be selected at changeover)', type: 'checkbox' },
               ]}
             />
           )}
+          {tab === 'speeds' && <RatesSection />}
           {tab === 'shifts' && (
             <CrudSection<Shift>
               title="Shifts"

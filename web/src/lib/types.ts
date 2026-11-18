@@ -11,14 +11,23 @@ export type PressSummary = {
   status: PressStatus;
   device: { id: string; name: string | null; online: boolean; lastSeen: string | null; rssi: number | null; fw: string | null } | null;
   run: { id: number; startedAt: string } | null;
-  product: { id: number; partNo: string; name: string; partsPerStroke: number; targetPerHour: number } | null;
+  product: { id: number; partNo: string; name: string; partsPerStroke: number; targetPerHour: number; maxSpm: number | null } | null;
   strokes: number;
   parts: number;
   target: number;
   spm: number;
   lastStrokeAt: string | null;
   spark: number[];
+  oee: PressOee;
 };
+
+/**
+ * OEE inputs as of the last server refresh. maxParts grows by ratePerHour while the window is live,
+ * so the client keeps OEE moving between refreshes (see lib/oee.ts).
+ */
+export type PressOee =
+  | { status: 'ok'; pct: number | null; maxParts: number; ratePerHour: number | null; countedHours: number }
+  | { status: 'missing-rate' | 'no-runs'; pct: null; maxParts: null; ratePerHour: null; countedHours: null };
 
 export type ProductSummary = {
   id: number;
@@ -41,6 +50,8 @@ export type Summary = {
     strokes: number;
     target: number;
     achievement: number | null;
+    oee: number | null;
+    oeePresses: number;
     running: number;
     idle: number;
     offline: number;
@@ -59,7 +70,19 @@ export type Product = {
   customer: string | null;
   partsPerStroke: number;
   targetPerHour: number;
+  maxSpm: number | null;
   active: boolean;
+};
+
+export type Rate = {
+  id: number;
+  pressId: number;
+  pressName: string;
+  productId: number;
+  partNo: string;
+  productName: string;
+  maxSpm: number;
+  productMaxSpm: number | null;
 };
 
 export type Press = { id: number; name: string; line: string | null; tonnage: number | null; sortOrder: number; deviceId: string | null; productId: number | null };

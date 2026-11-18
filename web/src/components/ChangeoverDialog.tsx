@@ -60,7 +60,7 @@ export function ChangeoverDialog({ press, onClose, onDone }: { press: PressSumma
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{p.partNo}</span>
                   <span className="block truncate text-xs text-ink2">
-                    {p.name} · {p.partsPerStroke}/stroke · target {p.targetPerHour}/h
+                    {p.name} · {p.partsPerStroke}/stroke · target {p.targetPerHour}/h{p.maxSpm ? ` · max ${p.maxSpm} SPM` : ''}
                   </span>
                 </span>
                 {current && (

@@ -1,6 +1,7 @@
 import { sql } from '../db.js';
 import { config } from '../config.js';
 import type { TimeWindow } from './window.js';
+import { computeOee } from './oee.js';
 
 export type PressStatus = 'running' | 'idle' | 'offline' | 'no-device';
 
@@ -23,17 +24,18 @@ export async function buildSummary(win: TimeWindow) {
   const now = new Date();
   const sparkFrom = new Date(Math.floor(now.getTime() / 60_000) * 60_000 - (SPARK_MINUTES - 1) * 60_000);
 
-  const [presses, totals, targets, recent, spark, productTotals, productTargets, hourly, unassigned] =
+  const [presses, totals, targets, recent, spark, productTotals, productTargets, hourly, unassigned, oeeRows] =
     await Promise.all([
       sql`
         SELECT p.id, p.name, p.line, p.tonnage,
                r.id AS run_id, r.started_at AS run_started_at,
                pr.id AS product_id, pr.part_no, pr.name AS product_name,
-               pr.parts_per_stroke, pr.target_per_hour,
+               pr.parts_per_stroke, pr.target_per_hour, coalesce(o.max_spm, pr.max_spm) AS max_spm,
                d.id AS device_id, d.name AS device_name, d.online, d.last_seen, d.rssi, d.fw
         FROM presses p
         LEFT JOIN production_runs r ON r.id = p.active_run_id
         LEFT JOIN products pr ON pr.id = r.product_id
+        LEFT JOIN press_product_rates o ON o.press_id = p.id AND o.product_id = pr.id
         LEFT JOIN devices d ON d.press_id = p.id
         ORDER BY p.sort_order, p.name`,
       sql`
@@ -70,11 +72,13 @@ export async function buildSummary(win: TimeWindow) {
         GROUP BY hour, press_id, product_id
         ORDER BY hour`,
       sql`SELECT count(*)::int AS n FROM devices WHERE press_id IS NULL`,
+      oeeQuery(win),
     ]);
 
   const byPress = <T>(rows: readonly any[], f: (r: any) => T) => new Map<number, T>(rows.map((r) => [r.press_id, f(r)]));
   const totalMap = byPress(totals, (r) => ({ strokes: r.strokes as number, parts: r.parts as number }));
   const targetMap = byPress(targets, (r) => Number(r.target));
+  const oeeMap = byPress(oeeRows, (r) => r);
   const recentMap = byPress(recent, (r) => ({ lastTs: r.last_ts as Date, s5: r.s5 as number }));
   const sparkMap = new Map<number, number[]>();
   for (const r of spark) {
@@ -105,6 +109,7 @@ export async function buildSummary(win: TimeWindow) {
             name: p.product_name as string,
             partsPerStroke: p.parts_per_stroke as number,
             targetPerHour: p.target_per_hour as number,
+            maxSpm: p.max_spm as number | null,
           }
         : null,
       strokes: t.strokes,
@@ -113,6 +118,7 @@ export async function buildSummary(win: TimeWindow) {
       spm: rec ? Math.round((rec.s5 / 5) * 10) / 10 : 0,
       lastStrokeAt: rec?.lastTs ?? null,
       spark: sparkMap.get(p.id) ?? new Array(SPARK_MINUTES).fill(0),
+      oee: pressOee(oeeMap.get(p.id), t.parts),
     };
   });
 
@@ -133,6 +139,11 @@ export async function buildSummary(win: TimeWindow) {
   const sum = (f: (p: (typeof pressOut)[number]) => number) => pressOut.reduce((a, p) => a + f(p), 0);
   const totalTarget = sum((p) => p.target);
   const totalParts = sum((p) => p.parts);
+  // Plant OEE: all presses that have an OEE, weighted by their max possible output.
+  // Only presses past the 5-minute warm-up (pct set); see services/oee.ts.
+  const withOee = pressOut.filter((p) => p.oee.status === 'ok' && p.oee.pct !== null);
+  const oeeMax = withOee.reduce((a, p) => a + (p.oee.maxParts ?? 0), 0);
+  const oeeActual = withOee.reduce((a, p) => a + p.parts, 0);
 
   return {
     window: { from: win.from, to: win.to, label: win.label, live: win.live },
@@ -143,6 +154,8 @@ export async function buildSummary(win: TimeWindow) {
       strokes: sum((p) => p.strokes),
       target: totalTarget,
       achievement: totalTarget > 0 ? Math.round((totalParts / totalTarget) * 1000) / 10 : null,
+      oee: oeeMax > 0 ? Math.round((oeeActual / oeeMax) * 1000) / 10 : null,
+      oeePresses: withOee.length,
       running: pressOut.filter((p) => p.status === 'running').length,
       idle: pressOut.filter((p) => p.status === 'idle').length,
       offline: pressOut.filter((p) => p.status === 'offline' || p.status === 'no-device').length,
@@ -159,6 +172,71 @@ export async function buildSummary(win: TimeWindow) {
       strokes: r.strokes as number,
     })),
   };
+}
+
+type OeeRow = { window_hours: number; run_hours: number; run_max: number; missing_rate: boolean; has_runs: boolean; last_rate: number | null };
+
+function pressOee(r: OeeRow | undefined, actualParts: number) {
+  if (!r) return { status: 'no-runs' as const, pct: null, maxParts: null, ratePerHour: null, countedHours: null };
+  const res = computeOee({
+    windowHours: r.window_hours,
+    runHours: r.run_hours,
+    runMaxParts: r.run_max,
+    missingRate: r.missing_rate,
+    hasRuns: r.has_runs,
+    lastRatePerHour: r.last_rate,
+    actualParts,
+  });
+  return res.status === 'ok'
+    ? { status: res.status, pct: res.pct, maxParts: res.maxParts, ratePerHour: res.ratePerHour, countedHours: res.countedHours }
+    : { status: res.status, pct: null, maxParts: null, ratePerHour: null, countedHours: null };
+}
+
+/**
+ * Inputs for OEE per press over the window (up to now). Max rate per run =
+ * (press+product override, else product) max SPM x parts per stroke x 60 parts/hour.
+ */
+function oeeQuery(win: TimeWindow) {
+  return sql`
+    WITH w AS (
+      SELECT ${win.from}::timestamptz AS f, greatest(${win.from}::timestamptz, least(${win.to}::timestamptz, now())) AS t
+    ),
+    rated AS (
+      SELECT r.press_id, r.started_at, r.ended_at,
+             coalesce(o.max_spm, pr.max_spm) * pr.parts_per_stroke * 60 AS rate
+      FROM production_runs r
+      JOIN products pr ON pr.id = r.product_id
+      LEFT JOIN press_product_rates o ON o.press_id = r.press_id AND o.product_id = r.product_id
+    ),
+    in_win AS (
+      SELECT rated.press_id, rated.rate,
+             extract(epoch FROM least(coalesce(rated.ended_at, now()), w.t) - greatest(rated.started_at, w.f)) / 3600.0 AS hours
+      FROM rated, w
+      WHERE rated.started_at < w.t AND coalesce(rated.ended_at, now()) > w.f
+    ),
+    last_run AS (
+      SELECT DISTINCT ON (rated.press_id) rated.press_id, rated.rate
+      FROM rated, w
+      WHERE rated.started_at < w.t
+      ORDER BY rated.press_id, rated.started_at DESC
+    ),
+    -- A press only counts from its first-ever run (time before it was set up isn't lost time).
+    first_run AS (
+      SELECT press_id, min(started_at) AS first_at FROM production_runs GROUP BY press_id
+    )
+    SELECT p.id AS press_id,
+           extract(epoch FROM greatest(w.t - greatest(w.f, coalesce(fr.first_at, w.f)), interval '0')) / 3600.0 AS window_hours,
+           coalesce(sum(i.hours), 0) AS run_hours,
+           coalesce(sum(i.hours * i.rate), 0) AS run_max,
+           coalesce(bool_or(i.rate IS NULL), false) AS missing_rate,
+           (lr.press_id IS NOT NULL) AS has_runs,
+           lr.rate AS last_rate
+    FROM presses p
+    CROSS JOIN w
+    LEFT JOIN in_win i ON i.press_id = p.id
+    LEFT JOIN last_run lr ON lr.press_id = p.id
+    LEFT JOIN first_run fr ON fr.press_id = p.id
+    GROUP BY p.id, w.t, w.f, lr.press_id, lr.rate, fr.first_at`;
 }
 
 /** Expected parts in the window = target/hour × hours each run was active inside it (up to now). */
