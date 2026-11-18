@@ -19,6 +19,27 @@ export type PressSummary = {
   lastStrokeAt: string | null;
   spark: number[];
   oee: PressOee;
+  /** What a count reset would remove now (current shift or run so far). */
+  reset: {
+    since: string | null;
+    firstStrokeAt: string | null;
+    strokes: number;
+    parts: number;
+    /** Supervisors may reset until this time; admins any time while strokes > 0. */
+    supervisorUntil: string | null;
+  };
+};
+
+export type CountReset = {
+  id: number;
+  from: string;
+  to: string;
+  strokes: number;
+  parts: number;
+  resetBy: string;
+  role: Role;
+  undoneAt: string | null;
+  undoneBy: string | null;
 };
 
 /**
@@ -45,6 +66,7 @@ export type Summary = {
   window: { from: string; to: string; label: string; live: boolean };
   generatedAt: string;
   idleMinutes: number;
+  resetWindowMinutes: number;
   kpis: {
     parts: number;
     strokes: number;

@@ -66,6 +66,18 @@ Other dashboard features:
 - **Export CSV**: one row per production run (press, part, start, end, strokes, parts, target, achievement %). Opens in Excel.
 - Click a press card for its 5-minute chart and run history.
 
+### Resetting setup strokes
+
+At the start of a shift (or after a die change) a press usually does some trial strokes before real production. To keep them out of the count, tap **Reset** on the press card (or in the press details):
+
+- It removes everything the press counted **since the shift started, or since the last changeover** if one happened later in the shift. Counting continues from zero.
+- **Supervisors** can reset within **30 minutes of the press's first stroke** (the button shows the minutes left; set `RESET_WINDOW_MINUTES` to change it). **Admins** can reset any time during the shift or run.
+- A reset needs **two confirmations**: the first pop-up shows what will be removed, then **"Are you sure?"** ("Yes, reset" / "No, go back").
+- **Undo (admins only):** if a supervisor resets by mistake, an admin opens the press details and clicks **Undo** on that reset in the reset log; the removed strokes count again. To undo an older reset, first pick a range that includes it (e.g. Yesterday). The log keeps the entry, marked "Undone by …".
+- Nothing is deleted: the strokes are cancelled by correction entries, and each reset is logged (who, when, how many). The log shows in the press details, and the CSV has a "Strokes reset (setup)" column.
+- The ESP32's own counter is not touched.
+- The removed time still counts toward OEE (all shift time counts), only the parts are removed.
+
 ### OEE
 
 **OEE = actual parts ÷ max possible parts × 100**, shown for every press and for the whole plant, updating live.

@@ -24,5 +24,7 @@ export const config = {
   /** A device with no message for this long is marked offline (firmware sends every 5 s). */
   offlineSeconds: num(process.env.OFFLINE_SECONDS, 60),
   publicDashboard: (process.env.PUBLIC_DASHBOARD ?? 'true') !== 'false',
+  /** Supervisors may reset a press's count only this long after its first stroke (admins: any time). */
+  resetWindowMinutes: num(process.env.RESET_WINDOW_MINUTES, 30),
   topicPrefix: 'sve/v1/dev',
 };

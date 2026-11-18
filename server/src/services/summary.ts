@@ -2,6 +2,7 @@ import { sql } from '../db.js';
 import { config } from '../config.js';
 import type { TimeWindow } from './window.js';
 import { computeOee } from './oee.js';
+import { segmentQuery } from './reset.js';
 
 export type PressStatus = 'running' | 'idle' | 'offline' | 'no-device';
 
@@ -20,11 +21,12 @@ export function pressStatus(
   return 'idle';
 }
 
-export async function buildSummary(win: TimeWindow) {
+/** currentShiftStart: start of the shift running now (count resets always refer to it). */
+export async function buildSummary(win: TimeWindow, currentShiftStart: Date) {
   const now = new Date();
   const sparkFrom = new Date(Math.floor(now.getTime() / 60_000) * 60_000 - (SPARK_MINUTES - 1) * 60_000);
 
-  const [presses, totals, targets, recent, spark, productTotals, productTargets, hourly, unassigned, oeeRows] =
+  const [presses, totals, targets, recent, spark, productTotals, productTargets, hourly, unassigned, oeeRows, segments] =
     await Promise.all([
       sql`
         SELECT p.id, p.name, p.line, p.tonnage,
@@ -48,7 +50,8 @@ export async function buildSummary(win: TimeWindow) {
         SELECT press_id, max(ts) AS last_ts,
                coalesce(sum(strokes) FILTER (WHERE ts > now() - interval '5 minutes'), 0) AS s5
         FROM stroke_counts
-        WHERE ts > now() - interval '1 day' AND press_id IS NOT NULL
+        -- real strokes only: reset correction rows (negative) don't change speed or last-stroke time
+        WHERE ts > now() - interval '1 day' AND press_id IS NOT NULL AND reset_id IS NULL
         GROUP BY press_id`,
       sql`
         SELECT press_id, bucket, sum(strokes) AS strokes
@@ -73,12 +76,14 @@ export async function buildSummary(win: TimeWindow) {
         ORDER BY hour`,
       sql`SELECT count(*)::int AS n FROM devices WHERE press_id IS NULL`,
       oeeQuery(win),
+      segmentQuery(sql, currentShiftStart),
     ]);
 
   const byPress = <T>(rows: readonly any[], f: (r: any) => T) => new Map<number, T>(rows.map((r) => [r.press_id, f(r)]));
   const totalMap = byPress(totals, (r) => ({ strokes: r.strokes as number, parts: r.parts as number }));
   const targetMap = byPress(targets, (r) => Number(r.target));
   const oeeMap = byPress(oeeRows, (r) => r);
+  const segMap = byPress(segments, (r) => r);
   const recentMap = byPress(recent, (r) => ({ lastTs: r.last_ts as Date, s5: r.s5 as number }));
   const sparkMap = new Map<number, number[]>();
   for (const r of spark) {
@@ -119,6 +124,7 @@ export async function buildSummary(win: TimeWindow) {
       lastStrokeAt: rec?.lastTs ?? null,
       spark: sparkMap.get(p.id) ?? new Array(SPARK_MINUTES).fill(0),
       oee: pressOee(oeeMap.get(p.id), t.parts),
+      reset: resetInfo(segMap.get(p.id)),
     };
   });
 
@@ -149,6 +155,7 @@ export async function buildSummary(win: TimeWindow) {
     window: { from: win.from, to: win.to, label: win.label, live: win.live },
     generatedAt: now,
     idleMinutes: config.idleMinutes,
+    resetWindowMinutes: config.resetWindowMinutes,
     kpis: {
       parts: totalParts,
       strokes: sum((p) => p.strokes),
@@ -171,6 +178,22 @@ export async function buildSummary(win: TimeWindow) {
       parts: r.parts as number,
       strokes: r.strokes as number,
     })),
+  };
+}
+
+/**
+ * What a count reset would remove right now for a press (current shift / run so far).
+ * supervisorUntil: supervisors may reset until then; admins any time while strokes > 0.
+ */
+function resetInfo(r: any) {
+  if (!r) return { since: null, firstStrokeAt: null, strokes: 0, parts: 0, supervisorUntil: null };
+  const first = r.first_ts as Date | null;
+  return {
+    since: r.seg_start as Date,
+    firstStrokeAt: first,
+    strokes: r.strokes as number,
+    parts: r.parts as number,
+    supervisorUntil: first ? new Date(first.getTime() + config.resetWindowMinutes * 60_000) : null,
   };
 }
 

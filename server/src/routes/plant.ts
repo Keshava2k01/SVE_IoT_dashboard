@@ -5,6 +5,7 @@ import { requireRole, requireViewer } from '../auth.js';
 import { emitConfig } from '../realtime.js';
 import { publishCommand } from '../mqtt/ingest.js';
 import { HttpError, parse } from './util.js';
+import { resetPress, ResetError, undoReset } from '../services/reset.js';
 
 const idParam = (v: string) => {
   const n = Number(v);
@@ -85,7 +86,34 @@ export async function plantRoutes(app: FastifyInstance) {
     },
   );
 
-  /** Detail for one press in a window: runs and 5-minute production series. */
+  /**
+   * Count reset: cancels setup/trial strokes of the current shift or run so far.
+   * Supervisors within RESET_WINDOW_MINUTES of the first stroke, admins any time.
+   */
+  app.post<{ Params: { id: string } }>('/presses/:id/reset', { preHandler: requireRole('supervisor') }, async (req) => {
+    try {
+      const r = await resetPress(idParam(req.params.id), req.user);
+      emitConfig('reset');
+      return r;
+    } catch (e) {
+      if (e instanceof ResetError) throw new HttpError(e.statusCode, e.message);
+      throw e;
+    }
+  });
+
+  /** Roll back a count reset (admins only): the strokes it removed count again. */
+  app.post<{ Params: { id: string } }>('/resets/:id/undo', { preHandler: requireRole('admin') }, async (req) => {
+    try {
+      const r = await undoReset(idParam(req.params.id), req.user);
+      emitConfig('reset-undo');
+      return r;
+    } catch (e) {
+      if (e instanceof ResetError) throw new HttpError(e.statusCode, e.message);
+      throw e;
+    }
+  });
+
+  /** Detail for one press in a window: runs, 5-minute production series and count resets. */
   app.get<{ Params: { id: string }; Querystring: { from: string; to: string } }>(
     '/presses/:id/detail',
     { preHandler: requireViewer },
@@ -94,7 +122,7 @@ export async function plantRoutes(app: FastifyInstance) {
       const from = new Date(req.query.from);
       const to = new Date(req.query.to);
       if (isNaN(+from) || isNaN(+to)) throw new HttpError(400, 'from/to required');
-      const [runs, series] = await Promise.all([
+      const [runs, series, resets] = await Promise.all([
         sql`
           SELECT r.id, r.started_at AS "startedAt", r.ended_at AS "endedAt", r.started_by AS "startedBy",
                  pr.part_no AS "partNo", pr.name AS "productName",
@@ -112,8 +140,14 @@ export async function plantRoutes(app: FastifyInstance) {
           FROM stroke_counts_1m
           WHERE press_id = ${id} AND bucket >= ${from} AND bucket < ${to}
           GROUP BY t ORDER BY t`,
+        sql`
+          SELECT id, from_ts AS "from", to_ts AS "to", strokes, parts, reset_by AS "resetBy", role,
+                 undone_at AS "undoneAt", undone_by AS "undoneBy"
+          FROM count_resets
+          WHERE press_id = ${id} AND to_ts >= ${from} AND to_ts < ${to}
+          ORDER BY to_ts DESC`,
       ]);
-      return { runs, series };
+      return { runs, series, resets };
     },
   );
 

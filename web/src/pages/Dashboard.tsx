@@ -15,6 +15,8 @@ import { ChangeoverDialog } from '../components/ChangeoverDialog';
 import { PressDrawer } from '../components/PressDrawer';
 import { Empty, useCssColors } from '../components/ui';
 import { plantOee, pressOee } from '../lib/oee';
+import { resetAvailability } from '../lib/reset';
+import { ResetDialog } from '../components/ResetDialog';
 
 const RANGE_KEY = 'sve-range';
 const STATUS_FILTERS: { key: PressStatus | 'all'; label: string }[] = [
@@ -45,7 +47,15 @@ function applyTick(s: Summary, t: TickEvent): Summary {
     const spark = shift >= p.spark.length ? p.spark.map(() => 0) : [...p.spark.slice(shift), ...new Array(shift).fill(0)];
     if (p.id !== t.pressId) return { ...p, spark };
     spark[spark.length - 1] += t.strokes;
-    return { ...p, strokes: p.strokes + t.strokes, parts: p.parts + t.parts, lastStrokeAt: t.ts, status: 'running' as const, spark };
+    // Live strokes also grow what a count reset would remove; the first one starts the supervisor window.
+    const reset = {
+      ...p.reset,
+      strokes: p.reset.strokes + t.strokes,
+      parts: p.reset.parts + t.parts,
+      firstStrokeAt: p.reset.firstStrokeAt ?? t.ts,
+      supervisorUntil: p.reset.supervisorUntil ?? new Date(new Date(t.ts).getTime() + s.resetWindowMinutes * 60_000).toISOString(),
+    };
+    return { ...p, strokes: p.strokes + t.strokes, parts: p.parts + t.parts, lastStrokeAt: t.ts, status: 'running' as const, spark, reset };
   });
   const products = s.products.map((x) => (x.id === t.productId ? { ...x, strokes: x.strokes + t.strokes, parts: x.parts + t.parts } : x));
   const hourly = [...s.hourly];
@@ -79,6 +89,7 @@ export default function Dashboard() {
   const [params] = useSearchParams();
   const kiosk = params.get('kiosk') === '1';
   const { can, setLoginOpen, user, ready, publicDashboard } = useAuth();
+  const [resetId, setResetId] = useState<number | null>(null);
   const [range, setRange] = useState<RangeParam>(loadRange);
   const [s, setS] = useState<Summary | null>(null);
   // Client time of the last summary load + a 5 s clock: OEE's max keeps growing between refreshes.
@@ -155,6 +166,16 @@ export default function Dashboard() {
     [s, elapsed],
   );
   const canChange = can('supervisor');
+  // Resets always refer to the shift running now, so they're offered only while viewing a live range.
+  const resetByPress = useMemo(
+    () =>
+      new Map(
+        (s?.presses ?? []).map((p) => [p.id, s?.window.live && !kiosk ? resetAvailability(p, user?.role, nowMs) : { allowed: false, minutesLeft: null }]),
+      ),
+    [s, user?.role, nowMs, kiosk],
+  );
+  const onReset = useCallback((p: PressSummary) => setResetId(p.id), []);
+  const resetPress = s?.presses.find((p) => p.id === resetId) ?? null;
   const onOpen = useCallback((p: PressSummary) => setOpenId(p.id), []);
   const onChangeover = useCallback((p: PressSummary) => setChangeover(p), []);
 
@@ -231,7 +252,7 @@ export default function Dashboard() {
               ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5">
                   {visible.map((p) => (
-                    <PressCard key={p.id} p={p} oee={oeeByPress.get(p.id) ?? null} live={s.window.live} canChange={canChange && !kiosk} colors={colors} onOpen={onOpen} onChangeover={onChangeover} />
+                    <PressCard key={p.id} p={p} oee={oeeByPress.get(p.id) ?? null} live={s.window.live} canChange={canChange && !kiosk} colors={colors} reset={resetByPress.get(p.id) ?? { allowed: false, minutesLeft: null }} onOpen={onOpen} onChangeover={onChangeover} onReset={onReset} />
                   ))}
                 </div>
               )}
@@ -251,9 +272,10 @@ export default function Dashboard() {
       </main>
 
       {s && (
-        <PressDrawer press={openPress} oee={openPress ? oeeByPress.get(openPress.id) ?? null : null} win={s.window} onClose={() => setOpenId(null)} canChange={canChange} onChangeover={onChangeover} />
+        <PressDrawer press={openPress} oee={openPress ? oeeByPress.get(openPress.id) ?? null : null} win={s.window} onClose={() => setOpenId(null)} canChange={canChange} onChangeover={onChangeover} reset={openPress ? resetByPress.get(openPress.id) ?? { allowed: false, minutesLeft: null } : { allowed: false, minutesLeft: null }} onReset={onReset} />
       )}
       <ChangeoverDialog press={changeover} onClose={() => setChangeover(null)} onDone={load} />
+      {s && resetPress && <ResetDialog press={resetPress} windowMinutes={s.resetWindowMinutes} onClose={() => setResetId(null)} onDone={load} />}
     </>
   );
 }

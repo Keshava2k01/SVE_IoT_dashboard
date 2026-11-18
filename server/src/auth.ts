@@ -1,4 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+// Load the plugin's types so the augmentation below resolves in every TS project (incl. tests).
+import type {} from '@fastify/jwt';
 import bcrypt from 'bcryptjs';
 import { sql } from './db.js';
 import { config } from './config.js';

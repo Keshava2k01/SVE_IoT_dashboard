@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowLeftRight, Cpu, X } from 'lucide-react';
+import { ArrowLeftRight, Cpu, RotateCcw, X } from 'lucide-react';
 import { api } from '../lib/api';
-import type { PressSummary, Summary } from '../lib/types';
+import { useAuth } from '../lib/auth';
+import type { CountReset, PressSummary, Summary } from '../lib/types';
+import type { ResetAvailability } from '../lib/reset';
 import { ago, compact, dateTimeOf, duration, fmt, timeOf } from '../lib/format';
 import { StatusBadge, useCssColors } from './ui';
 import { OVER_MAX_HINT, oeeHint } from '../lib/oee';
@@ -10,6 +12,7 @@ import { OVER_MAX_HINT, oeeHint } from '../lib/oee';
 type Detail = {
   runs: { id: number; startedAt: string; endedAt: string | null; startedBy: string | null; partNo: string; productName: string; strokes: number; parts: number }[];
   series: { t: string; strokes: number; parts: number }[];
+  resets: CountReset[];
 };
 
 /** Side panel for one press: 5-minute production chart and the runs (products) in the period. */
@@ -20,6 +23,8 @@ export function PressDrawer({
   onClose,
   canChange,
   onChangeover,
+  reset,
+  onReset,
 }: {
   press: PressSummary | null;
   oee: number | null;
@@ -27,8 +32,32 @@ export function PressDrawer({
   onClose: () => void;
   canChange: boolean;
   onChangeover: (p: PressSummary) => void;
+  reset: ResetAvailability;
+  onReset: (p: PressSummary) => void;
 }) {
   const [detail, setDetail] = useState<Detail | null>(null);
+  const { can } = useAuth();
+  const isAdmin = can('admin');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const [undoing, setUndoing] = useState<number | null>(null);
+
+  /** Admin-only rollback of a reset (e.g. a supervisor's mistake). */
+  async function undo(r: CountReset) {
+    if (!confirm(`Undo this reset?
+
+The ${fmt(r.strokes)} strokes (${fmt(r.parts)} parts) it removed will count again.`)) return;
+    setUndoing(r.id);
+    setUndoError(null);
+    try {
+      await api(`/resets/${r.id}/undo`, { method: 'POST' });
+      setReloadKey((k) => k + 1); // the dashboard itself refetches via the socket "config" event
+    } catch (e: any) {
+      setUndoError(e.message);
+    } finally {
+      setUndoing(null);
+    }
+  }
   const [accent, grid, axis] = useCssColors(['--s1', '--grid', '--axis']);
 
   useEffect(() => {
@@ -44,7 +73,7 @@ export function PressDrawer({
       clearInterval(t);
       window.removeEventListener('keydown', esc);
     };
-  }, [press?.id, win.from, win.to, press?.product?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [press?.id, win.from, win.to, press?.product?.id, press?.reset.strokes === 0, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!press) return null;
   return (
@@ -61,7 +90,7 @@ export function PressDrawer({
               <StatusBadge status={press.status} />
             </div>
             <p className="text-sm text-muted">
-              {[press.line, press.tonnage ? `${press.tonnage} T` : null].filter(Boolean).join(' · ')} · {win.label}
+              {[press.line, press.tonnage ? `${press.tonnage} T` : null, win.label].filter(Boolean).join(' · ')}
             </p>
           </div>
           <button className="btn-ghost h-9 w-9 px-0" onClick={onClose} aria-label="Close">
@@ -76,11 +105,18 @@ export function PressDrawer({
               <p className="truncate font-semibold">{press.product ? `${press.product.partNo} · ${press.product.name}` : 'No product selected'}</p>
               {press.run && <p className="text-xs text-ink2">for {duration(press.run.startedAt)} (since {timeOf(press.run.startedAt)})</p>}
             </div>
-            {canChange && (
-              <button className="btn-outline shrink-0" onClick={() => onChangeover(press)}>
-                <ArrowLeftRight size={15} /> Change
-              </button>
-            )}
+            <div className="flex shrink-0 gap-2">
+              {reset.allowed && (
+                <button className="btn-outline text-bad" onClick={() => onReset(press)}>
+                  <RotateCcw size={15} /> Reset{reset.minutesLeft !== null && <span className="text-muted num">· {reset.minutesLeft}m</span>}
+                </button>
+              )}
+              {canChange && (
+                <button className="btn-outline" onClick={() => onChangeover(press)}>
+                  <ArrowLeftRight size={15} /> Change
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -167,6 +203,42 @@ export function PressDrawer({
               </tbody>
             </table>
           </section>
+
+          {detail && detail.resets.length > 0 && (
+            <section className="card overflow-hidden">
+              <h3 className="px-4 pt-4 text-sm font-semibold">Count resets in this period</h3>
+              <ul className="mt-2 divide-y divide-line border-t border-line">
+                {detail.resets.map((r) => (
+                  <li key={r.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+                    <span className="flex items-center gap-2">
+                      <RotateCcw size={14} className="text-muted" />
+                      <span>
+                        {timeOf(r.to)} · <span className="text-ink2">by {r.resetBy}</span>
+                        <span className="block text-xs text-muted">counted since {timeOf(r.from)}</span>
+                        {r.undoneAt && (
+                          <span className="block text-xs font-medium text-ink2">
+                            Undone by {r.undoneBy} at {timeOf(r.undoneAt)}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-3">
+                      <span className={`text-right num ${r.undoneAt ? 'text-muted line-through' : ''}`}>
+                        <span className="font-semibold">−{fmt(r.strokes)}</span> <span className="text-xs text-muted">strokes</span>
+                        <span className="block text-xs text-muted">−{fmt(r.parts)} parts</span>
+                      </span>
+                      {isAdmin && !r.undoneAt && (
+                        <button className="btn-outline h-8 px-2 text-xs" onClick={() => undo(r)} disabled={undoing !== null} title="Undo this reset: the removed strokes count again">
+                          {undoing === r.id ? 'Undoing…' : 'Undo'}
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {undoError && <p className="mx-4 mb-3 rounded-lg bg-bad/10 px-3 py-2 text-sm text-bad">{undoError}</p>}
+            </section>
+          )}
 
           {press.device && (
             <section className="card flex items-center gap-3 p-4 text-sm">

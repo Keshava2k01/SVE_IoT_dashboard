@@ -1,9 +1,10 @@
 import { memo } from 'react';
-import { AlertTriangle, ArrowLeftRight } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, RotateCcw } from 'lucide-react';
 import type { PressSummary } from '../lib/types';
 import { ago, fmt, fmt1, pct, timeOf } from '../lib/format';
 import { Meter, Sparkline, StatusBadge } from './ui';
 import { OEE_LOW, OVER_MAX_HINT, oeeHint } from '../lib/oee';
+import type { ResetAvailability } from '../lib/reset';
 
 type Props = {
   p: PressSummary;
@@ -11,12 +12,14 @@ type Props = {
   oee: number | null;
   live: boolean;
   canChange: boolean;
+  reset: ResetAvailability;
   colors: { accent: string; surface: string; muted: string };
   onOpen: (p: PressSummary) => void;
   onChangeover: (p: PressSummary) => void;
+  onReset: (p: PressSummary) => void;
 };
 
-export const PressCard = memo(function PressCard({ p, oee, live, canChange, colors, onOpen, onChangeover }: Props) {
+export const PressCard = memo(function PressCard({ p, oee, live, canChange, reset, colors, onOpen, onChangeover, onReset }: Props) {
   const achievement = pct(p.parts, p.target);
   const behind = live && achievement !== null && achievement < 85;
   const quiet = p.status !== 'running';
@@ -48,18 +51,36 @@ export const PressCard = memo(function PressCard({ p, oee, live, canChange, colo
         ) : (
           <p className="text-sm text-muted">No product selected</p>
         )}
-        {canChange && (
-          <button
-            className="btn-ghost h-8 shrink-0 px-2 text-xs"
-            onClick={(e) => {
-              e.stopPropagation();
-              onChangeover(p);
-            }}
-            title="Change product (changeover)"
-          >
-            <ArrowLeftRight size={14} /> Change
-          </button>
-        )}
+        <div className="flex shrink-0 items-center">
+          {reset.allowed && (
+            <button
+              className="btn-ghost h-8 px-2 text-xs text-bad hover:bg-bad/10 hover:text-bad"
+              onClick={(e) => {
+                e.stopPropagation();
+                onReset(p);
+              }}
+              title={
+                reset.minutesLeft !== null
+                  ? `Reset setup/trial strokes (${reset.minutesLeft} min left for supervisors)`
+                  : 'Reset setup/trial strokes'
+              }
+            >
+              <RotateCcw size={14} /> Reset{reset.minutesLeft !== null && <span className="text-muted num">· {reset.minutesLeft}m</span>}
+            </button>
+          )}
+          {canChange && (
+            <button
+              className="btn-ghost h-8 px-2 text-xs"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChangeover(p);
+              }}
+              title="Change product (changeover)"
+            >
+              <ArrowLeftRight size={14} /> Change
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="mt-4 flex items-end justify-between gap-2">
