@@ -99,13 +99,23 @@ Status meanings: **Running** = stroke in the last `IDLE_MINUTES` (default 3). **
 
 Use an industrial ESP32 board with **opto-isolated 24 V digital inputs** (e.g. Norvi, KinCony or Olimex ESP32-PoE-ISO class boards). Never connect 24 V directly to an ESP32 pin.
 
+The stroke signal comes from a **cam switch on the crankshaft** (a cam limit switch, or a proximity sensor reading a cam): 24 V on/off, one pulse per stroke. It counts what the press physically does and is independent of the PLC.
+
 ```
-PLC stroke output (24 V pulse, one per stroke) ──▶ isolated DI+ on ESP32 board
-PLC 0 V                                         ──▶ DI− / COM
-Isolated input's ESP32 side                     ──▶ GPIO set as PULSE_PIN in firmware/include/config.h
+Cam switch / proximity sensor (24 V, one pulse per stroke) ──▶ isolated DI+ on ESP32 board
+Sensor 0 V                                                 ──▶ DI− / COM
+Isolated input's ESP32 side                                ──▶ GPIO set as PULSE_PIN in firmware/include/config.h
 ```
 
-If the PLC has no spare output, a PNP proximity sensor on the crank/ram (24 V) works the same way. Ask the PLC programmer for an output that pulses **once per completed stroke** (e.g. top-dead-centre), not one that stays on while the press runs.
+A PLC output that pulses once per completed stroke works the same way, wired identically.
+
+**Checks for the maintenance team:**
+- **Exactly one pulse per stroke**, at a fixed crank angle (e.g. top dead centre), not a signal that stays on while the press runs.
+- **Pulse length at top speed ≥ about 10 ms.** The firmware ignores a second pulse within 40 ms of the last one (`STROKE_LOCKOUT_MS`, contact-bounce filter), which allows up to ~1500 strokes/min.
+- **PNP (sourcing) vs NPN (sinking):** the sensor's output type must match the board's isolated input, or the input never triggers. Most 24 V industrial inputs expect PNP.
+- **Input polarity:** `PULSE_ACTIVE_LOW` in `config.h` (default `true`, typical for opto-isolated inputs that pull the GPIO low when 24 V is present). Set `false` if your board's input goes high. With the wrong setting, every stroke is still counted once but slightly late, at the end of the pulse instead of the start; bench-test to confirm.
+- **Shielded cable**, routed away from motor and VFD cables.
+- Inching and setup strokes are counted like any other; remove them with the **Reset** button (see §4).
 
 ### Configure and flash
 
