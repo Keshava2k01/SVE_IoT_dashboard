@@ -178,7 +178,20 @@ void ledLoop() {
   if (t < identifyUntil) on = (t / 100) % 2;                 // fast blink: identify
   else if (!mqtt.connected()) on = (t / 700) % 2;             // slow blink: not connected
   else on = (t - isrLastMs) > 80;                             // solid, short off-flash on each stroke
-  digitalWrite(LED_PIN, on ? LED_ON : !LED_ON);
+
+  // WS2812: identify = blue, not connected = amber, connected = green.
+  const uint8_t b = STATUS_LED_BRIGHTNESS;
+  uint32_t color = 0;
+  if (on) {
+    if (t < identifyUntil) color = b;                                            // blue
+    else if (!mqtt.connected()) color = ((uint32_t)b << 16) | ((uint32_t)(b / 2) << 8);  // amber
+    else color = (uint32_t)b << 8;                                               // green
+  }
+  static uint32_t shown = 0xFFFFFFFF;  // only send to the LED when the colour changes
+  if (color != shown) {
+    neopixelWrite(RGB_LED_PIN, color >> 16, (color >> 8) & 0xFF, color & 0xFF);
+    shown = color;
+  }
 }
 
 void buttonLoop() {
@@ -201,7 +214,6 @@ void buttonLoop() {
 // ---------- setup / loop ----------
 void setup() {
   Serial.begin(115200);
-  pinMode(LED_PIN, OUTPUT);
   pinMode(SETUP_BUTTON_PIN, INPUT_PULLUP);
   pinMode(PULSE_PIN, PULSE_ACTIVE_LOW ? INPUT_PULLUP : INPUT_PULLDOWN);
 

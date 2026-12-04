@@ -1,14 +1,19 @@
 #pragma once
-// ---- Hardware: adjust to your industrial ESP32 board ----
+// ---- Hardware: Waveshare ESP32-S3-POE-ETH-8DI-8RO ----
+// Pin map (DI1 measured with a probe on 2026-12-03, rest from the Waveshare wiki):
+//   DI1 = GPIO4 (DI1 terminal + COM; the board's opto input pulls the GPIO LOW while 24 V is applied)
+//   WS2812 RGB LED = GPIO38, BOOT button = GPIO0, I2C (RTC + TCA9554 relay expander) = GPIO42 SDA / GPIO41 SCL
+//   Free on the pin header: GPIO1, 2, 3, 21. SD card: GPIO45/47/48. USB: GPIO19/20.
 
-// Digital input wired (through the board's opto-isolated 24V input) to the PLC/press stroke output.
+// Stroke input: cam switch wired to DI1.
 #define PULSE_PIN 4
-// Most opto-isolated inputs pull the GPIO LOW when 24V is present. Set false if yours goes HIGH.
+// true: the GPIO goes LOW while 24 V is on the input (measured on this board).
 #define PULSE_ACTIVE_LOW true
 
-// Status LED (solid = connected to server, slow blink = no WiFi/MQTT, fast blink = identify).
-#define LED_PIN 2
-#define LED_ON HIGH
+// Status RGB LED: green = connected to server (flashes off on each stroke),
+// amber slow blink = no WiFi/MQTT, blue fast blink = identify.
+#define RGB_LED_PIN 38
+#define STATUS_LED_BRIGHTNESS 40  // 0-255; the WS2812 is very bright at full power
 
 // Hold this button for 5 s to clear WiFi/MQTT settings and reopen the setup portal (counter is kept).
 #define SETUP_BUTTON_PIN 0
