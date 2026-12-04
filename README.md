@@ -264,3 +264,57 @@ Connect the board to a PC by USB-C and open the serial monitor (§5, 115200 baud
 - `[wifi] not configured: join hotspot …`: no saved WiFi; do the setup.
 - `[mqtt] connecting to <ip>:1883` then `[mqtt] connected`: reached the server. `failed rc=-2` means the server IP is wrong or unreachable.
 - `nvs_get_str len fail: mqttHost NOT_FOUND`: normal on first start (no server saved yet).
+
+## 11. Windows Server without Docker
+
+Use this when Docker can't run Linux containers, for example on Windows Server 2019 or on a domain controller. Each part is installed as a Windows service, and the Node server serves the dashboard itself on **port 8080**. Port 80 is usually taken by IIS. Run every step in an **administrator** PowerShell. The paths assume the repo is at `E:\SVE_IoT_dashboard`.
+
+1. **Install the software:**
+   - [Node.js 22 LTS](https://nodejs.org/)
+   - [PostgreSQL 16](https://www.postgresql.org/download/windows/). Remember the `postgres` password you choose.
+   - [TimescaleDB for Windows](https://docs.timescale.com/self-hosted/latest/install/installation-windows/), the PostgreSQL 16 build. Unzip it, run `setup.exe` as admin and accept the settings it proposes.
+   - [Mosquitto](https://mosquitto.org/download/)
+   - [NSSM](https://nssm.cc/download). Put `nssm.exe` somewhere permanent, e.g. `C:\Tools\nssm.exe`.
+2. **Set up the database.** Restart PostgreSQL so TimescaleDB loads, then create the user and database:
+   ```powershell
+   Restart-Service postgresql-x64-16
+   & "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -c "CREATE ROLE sve LOGIN PASSWORD 'choose-a-password'" -c "CREATE DATABASE sve_iot OWNER sve"
+   ```
+   In `C:\Program Files\PostgreSQL\16\data\postgresql.conf`, set `listen_addresses = 'localhost'` so the database is only reachable from this PC, then restart the service again.
+3. **Set up the broker.** Copy `deploy\windows\mosquitto.conf` over `C:\Program Files\mosquitto\mosquitto.conf`, then:
+   ```powershell
+   New-Item -ItemType Directory -Force C:\ProgramData\mosquitto
+   Set-Service mosquitto -StartupType Automatic; Restart-Service mosquitto
+   ```
+4. **Build the server and dashboard:**
+   ```powershell
+   cd E:\SVE_IoT_dashboard\web;    npm ci; npm run build
+   cd E:\SVE_IoT_dashboard\server; npm ci; npm run build
+   ```
+5. **Configure the server.** Copy `deploy\windows\server.env.example` to `server\.env` and fill in the database password, `JWT_SECRET` and the admin password.
+6. **Run the server as a service:**
+   ```powershell
+   $n = "C:\Tools\nssm.exe"
+   & $n install SVE-Server "C:\Program Files\nodejs\node.exe" "dist\index.js"
+   & $n set SVE-Server AppDirectory E:\SVE_IoT_dashboard\server
+   & $n set SVE-Server DependOnService postgresql-x64-16 mosquitto
+   New-Item -ItemType Directory -Force E:\SVE_IoT_dashboard\logs
+   & $n set SVE-Server AppStdout E:\SVE_IoT_dashboard\logs\server.log
+   & $n set SVE-Server AppStderr E:\SVE_IoT_dashboard\logs\server.log
+   & $n set SVE-Server AppRotateFiles 1
+   & $n set SVE-Server AppRotateBytes 10485760
+   Start-Service SVE-Server
+   ```
+7. **Open the firewall** for the dashboard and the ESP32s. Plant network only; never open these to the internet:
+   ```powershell
+   New-NetFirewallRule -DisplayName "SVE dashboard (8080)" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Domain,Private
+   New-NetFirewallRule -DisplayName "SVE MQTT (1883)" -Direction Inbound -Protocol TCP -LocalPort 1883 -Action Allow -Profile Domain,Private
+   ```
+
+The dashboard is then at `http://<server-ip>:8080/` (TV mode: `http://<server-ip>:8080/?kiosk=1`). Check it with `http://localhost:8080/api/health`, which should show `{"ok":true,"mqtt":true}`. On each ESP32, enter the server IP and port **1883** (§3).
+
+**Updating:** `git pull`, repeat step 4, then `Restart-Service SVE-Server`. Database migrations run automatically.
+
+**Backup:** run `& "C:\Program Files\PostgreSQL\16\bin\pg_dump.exe" -U sve sve_iot -f E:\backups\sve-$(Get-Date -f yyyyMMdd).sql` daily from Task Scheduler. Use a `pgpass.conf` so it doesn't prompt for the password.
+
+**Logs:** `E:\SVE_IoT_dashboard\logs\server.log` (server) and `C:\ProgramData\mosquitto\mosquitto.log` (broker).

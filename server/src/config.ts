@@ -26,5 +26,7 @@ export const config = {
   publicDashboard: (process.env.PUBLIC_DASHBOARD ?? 'true') !== 'false',
   /** Supervisors may reset a press's count only this long after its first stroke (admins: any time). */
   resetWindowMinutes: num(process.env.RESET_WINDOW_MINUTES, 30),
+  /** Built dashboard (web/dist) to serve from this server. Unset in Docker/dev (nginx / Vite serve it). */
+  webDir: process.env.WEB_DIR || undefined,
   topicPrefix: 'sve/v1/dev',
 };

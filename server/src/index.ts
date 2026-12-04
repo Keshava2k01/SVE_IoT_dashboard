@@ -11,6 +11,7 @@ import { authRoutes } from './routes/auth.js';
 import { plantRoutes } from './routes/plant.js';
 import { dashboardRoutes } from './routes/dashboard.js';
 import { HttpError, pgError } from './routes/util.js';
+import { serveWeb } from './static.js';
 
 async function main() {
   await waitForDb();
@@ -35,11 +36,12 @@ async function main() {
   await app.register(authRoutes, { prefix: '/api' });
   await app.register(plantRoutes, { prefix: '/api' });
   await app.register(dashboardRoutes, { prefix: '/api' });
+  if (config.webDir) serveWeb(app, config.webDir);
 
   await app.listen({ port: config.port, host: '0.0.0.0' });
   setIo(new Server(app.server, { cors: { origin: '*' } }));
   startIngest();
-  console.log(`[server] listening on :${config.port} (tz ${config.tz})`);
+  console.log(`[server] listening on :${config.port} (tz ${config.tz})${config.webDir ? `, serving dashboard from ${config.webDir}` : ''}`);
 }
 
 async function waitForDb() {

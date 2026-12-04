@@ -5,5 +5,6 @@ dist/
 .pio/
 .vscode/
 *.log
+logs/
 .sim-state.json
 *tsbuildinfo
