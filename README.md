@@ -274,13 +274,15 @@ Use this when Docker can't run Linux containers, for example on Windows Server 2
    - [PostgreSQL 16](https://www.postgresql.org/download/windows/). Remember the `postgres` password you choose.
    - [TimescaleDB for Windows](https://docs.timescale.com/self-hosted/latest/install/installation-windows/), the PostgreSQL 16 build. Unzip it, run `setup.exe` as admin and accept the settings it proposes.
    - [Mosquitto](https://mosquitto.org/download/)
-   - [NSSM](https://nssm.cc/download). Put `nssm.exe` somewhere permanent, e.g. `C:\Tools\nssm.exe`.
+   - [NSSM](https://nssm.cc/download). Use the 2.24-101 pre-release: 2.24 has a service-start bug on Windows 10 / Server 2016 and later. Put the `win64\nssm.exe` somewhere permanent, e.g. `C:\Tools\nssm.exe`.
 2. **Set up the database.** Restart PostgreSQL so TimescaleDB loads, then create the user and database:
    ```powershell
    Restart-Service postgresql-x64-16
    & "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -c "CREATE ROLE sve LOGIN PASSWORD 'choose-a-password'" -c "CREATE DATABASE sve_iot OWNER sve"
+   & "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -d sve_iot -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
    ```
-   In `C:\Program Files\PostgreSQL\16\data\postgresql.conf`, set `listen_addresses = 'localhost'` so the database is only reachable from this PC, then restart the service again.
+   The last command is needed because `sve` is not a superuser, so the server's first migration can't create the extension itself.
+   In `C:\Program Files\PostgreSQL\16\data\postgresql.conf`, set `listen_addresses = 'localhost'` so the database is only reachable from this PC, then restart the service again. Also check that `shared_preload_libraries = 'timescaledb'` is set there. TimescaleDB's `setup.exe` normally sets it.
 3. **Set up the broker.** Copy `deploy\windows\mosquitto.conf` over `C:\Program Files\mosquitto\mosquitto.conf`, then:
    ```powershell
    New-Item -ItemType Directory -Force C:\ProgramData\mosquitto
@@ -317,4 +319,6 @@ The dashboard is then at `http://<server-ip>:8080/` (TV mode: `http://<server-ip
 
 **Backup:** run `& "C:\Program Files\PostgreSQL\16\bin\pg_dump.exe" -U sve sve_iot -f E:\backups\sve-$(Get-Date -f yyyyMMdd).sql` daily from Task Scheduler. Use a `pgpass.conf` so it doesn't prompt for the password.
 
-**Logs:** `E:\SVE_IoT_dashboard\logs\server.log` (server) and `C:\ProgramData\mosquitto\mosquitto.log` (broker).
+**Logs:** `E:\SVE_IoT_dashboard\logs\server.log` (server) and `C:\ProgramData\mosquitto\mosquitto.log` (broker). Mosquitto 2.1 makes its log readable by SYSTEM only. To read it as admin, first run `icacls C:\ProgramData\mosquitto\mosquitto.log /grant Administrators:R`.
+
+**Static IP:** the ESP32s store the server's IP, so give this PC a fixed address: either a static IP or a DHCP reservation.
